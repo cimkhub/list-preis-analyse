@@ -29,20 +29,43 @@ def test_customer_exclusions_block_wine_in_other_and_blocked_brands():
     assert customer_exclusion_reason({"category": "mopro", "brand": "ja!", "product_name": "Milch"}) == "Blocked brand"
 
 
-def test_classify_row_applies_customer_exclusion_without_api_call():
-    index, label, reason = classify_row(
-        0,
-        {"category": "tk", "product_name": "Iglo Gemüse tiefgefroren"},
-        api_key="unused",
-        model="unused",
-        base_url="https://unused.invalid",
-        timeout_seconds=1,
-        max_retries=1,
-    )
+def test_all_relevance_rows_use_flash_high(monkeypatch, tmp_path):
+    import csv
+    from unittest.mock import Mock
 
-    assert index == 0
-    assert label == "Nein"
-    assert reason == "Blocked brand"
+    rows = [
+        ("tk", "Iglo Gemüse tiefgefroren"),
+        ("fisch", "Delikatess-Sahne-Heringsfilets"),
+        ("fleisch", "Schweinelachs"),
+        ("sonstiges", "EDEKA Kokosmilch"),
+        ("sonstiges", "Red Bull"),
+    ]
+    source = tmp_path / "input.csv"
+    with source.open("w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["category", "product_name"])
+        writer.writerows(rows)
+
+    session = Mock()
+    session.post.return_value.json.return_value = {
+        "choices": [{"message": {"content": "Nein|Modellurteil"}}]
+    }
+    monkeypatch.setattr(relevance, "get_session", lambda: session)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "unused")
+    path, yes, no = relevance.run_relevance_classification(source, workers=1)
+    assert (yes, no) == (0, len(rows))
+    assert session.post.call_count == len(rows)
+    for call, (category, name) in zip(session.post.call_args_list, rows, strict=True):
+        payload = call.kwargs["json"]
+        assert payload["model"] == "deepseek-flash"
+        assert payload["thinking"] == {"type": "enabled"}
+        assert payload["reasoning_effort"] == "high"
+        assert payload["max_tokens"] == 1024
+        assert payload["messages"][1]["content"] == build_prompt(
+            {"category": category, "product_name": name}
+        )
+    with path.open(encoding="utf-8-sig") as f:
+        assert [x["Reason"] for x in csv.DictReader(f)] == ["Modellurteil"] * len(rows)
 
 
 def test_non_fresh_exclusions_cover_customer_feedback_examples():
@@ -59,20 +82,13 @@ def test_non_fresh_exclusions_cover_customer_feedback_examples():
         assert explicit_non_fresh_exclusion_reason(row) == reason
 
 
-def test_classify_row_applies_non_fresh_exclusions_before_core_category():
-    index, label, reason = classify_row(
-        0,
-        {"category": "fisch", "product_name": "Delikatess-Sahne-Heringsfilets"},
-        api_key="unused",
-        model="unused",
-        base_url="https://unused.invalid",
-        timeout_seconds=1,
-        max_retries=1,
-    )
-
-    assert index == 0
-    assert label == "Nein"
-    assert reason == "Prepared Fish"
+def test_legacy_relevance_decisions_for_benchmark():
+    assert relevance.legacy_relevance_decision(
+        {"category": "fisch", "product_name": "Delikatess-Sahne-Heringsfilets"}
+    ) == ("Nein", "Prepared Fish")
+    assert relevance.legacy_relevance_decision(
+        {"category": "tk", "product_name": "Iglo Gemüse tiefgefroren"}
+    ) == ("Nein", "Blocked brand")
 
 
 def test_classify_row_defaults_to_yes_when_deepseek_output_is_truncated(monkeypatch):

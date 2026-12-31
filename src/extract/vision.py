@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from google import genai
-from google.genai.types import GenerateContentConfig, Part
+from google.genai.types import GenerateContentConfig, Part, ThinkingConfig
 
 from src.extract.prompts import SYSTEM_PROMPT, get_extraction_prompt
 from src.harmonize.customer_rules import apply_customer_category_overrides
@@ -18,7 +18,8 @@ logger = logging.getLogger("birkenhof.extract.vision")
 
 _client = None
 _settings = {
-    "model_name": "gemini-2.5-flash",
+    "model_name": "gemini-3.8-flash",
+    "relevance_model": None,
     "max_retries": 3,
     "temperature": 0.1,
     "max_concurrent_requests": 10,
@@ -35,9 +36,11 @@ def configure_gemini(
     temperature: float | None = None,
     max_concurrent_requests: int | None = None,
     min_request_interval_seconds: float | None = None,
+    relevance_model: str | None = None,
 ):
     global _client
     _client = genai.Client(api_key=api_key)
+    _settings["relevance_model"] = relevance_model
     if model_name is not None:
         _settings["model_name"] = model_name
     if max_retries is not None:
@@ -54,6 +57,15 @@ def _resolve_setting(name: str, value):
     return _settings[name] if value is None else value
 
 
+def _product_list(data) -> list[dict]:
+    """Unwrap the extraction response, accepting legacy arrays and single offers."""
+    if isinstance(data, dict):
+        data = data.get("products", [data] if "product_name" in data else None)
+    if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
+        raise ValueError("Invalid product extraction response")
+    return data
+
+
 def analyze_image_json(
     image_path: str,
     prompt: str,
@@ -68,6 +80,8 @@ def analyze_image_json(
     if not _client:
         raise RuntimeError("Gemini not configured. Call configure_gemini() first.")
 
+    if operation == "document_relevance" and model_name is None:
+        model_name = _settings["relevance_model"]
     model_name = _resolve_setting("model_name", model_name)
     max_retries = _resolve_setting("max_retries", max_retries)
     temperature = _resolve_setting("temperature", temperature)
@@ -76,6 +90,13 @@ def analyze_image_json(
 
     img_bytes = Path(image_path).read_bytes()
     mime_type = "image/png" if image_path.endswith(".png") else "image/jpeg"
+    options = {"temperature": temperature}
+    if operation == "product_extraction" and model_name == "gemini-3.8-flash":
+        # Match the evaluated Flash 3.8 settings, including the default temperature.
+        options = {"thinking_config": ThinkingConfig(thinking_level="LOW"), "max_output_tokens": 8192}
+    generation_config = GenerateContentConfig(
+        system_instruction=system_prompt, response_mime_type="application/json", **options
+    )
 
     log_event(
         logger,
@@ -99,11 +120,7 @@ def analyze_image_json(
                     prompt,
                     Part.from_bytes(data=img_bytes, mime_type=mime_type),
                 ],
-                config=GenerateContentConfig(
-                    system_instruction=system_prompt,
-                    temperature=temperature,
-                    response_mime_type="application/json",
-                ),
+                config=generation_config,
             )
             text = response.text.strip()
 
@@ -111,6 +128,8 @@ def analyze_image_json(
                 text = text.split("\n", 1)[1].rsplit("```", 1)[0]
 
             parsed = json.loads(text)
+            if operation == "product_extraction":
+                parsed = _product_list(parsed)
             result_count = len(parsed) if isinstance(parsed, list) else 1
             usage = getattr(response, "usage_metadata", None)
             log_event(
@@ -239,9 +258,8 @@ def extract_products_from_image(
     if result is None:
         return []
 
-    products = result if isinstance(result, list) else [result]
-    logger.debug(f"Extracted {len(products)} products from {Path(image_path).name}")
-    return products
+    logger.debug(f"Extracted {len(result)} products from {Path(image_path).name}")
+    return result
 
 
 def _raw_items_to_products(

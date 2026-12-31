@@ -160,6 +160,7 @@ def run_pipeline(week: int | None = None, year: int | None = None,
         configure_gemini(
             config.vision_api.api_key,
             model_name=config.vision_api.model,
+            relevance_model=config.vision_api.relevance_model,
             max_retries=config.vision_api.max_retries,
             temperature=config.vision_api.temperature,
             max_concurrent_requests=config.vision_api.max_concurrent_requests,
@@ -493,7 +494,6 @@ def run_pipeline(week: int | None = None, year: int | None = None,
             relevant_csv_path, relevant_yes_count, relevant_no_count = run_relevance_classification(
                 input_path=combined_csv_path,
                 output_path=combined_csv_path.with_name("all_suppliers_relevant.csv"),
-                deepseek_model=deepseek_model_id,
             )
             relevant_csv_path, split_count = run_brand_product_split(
                 input_path=relevant_csv_path,
@@ -790,7 +790,7 @@ def main():
                         help="Pause browser upload so you can manually complete Microsoft login/email-code verification")
     parser.add_argument("--deepseek-model", default="pro",
                         help=(
-                            "DeepSeek model profile or exact model id. Use 'flash' or 'pro'. "
+                            "Model for brand splitting and matching. Product relevance uses Flash High. Use 'flash' or 'pro'. "
                             "flash maps to DEEPSEEK_V4_FLASH_MODEL or deepseek-v4-flash; "
                             "pro maps to DEEPSEEK_V4_PRO_MODEL or deepseek-v4-pro."
                         ))

@@ -44,9 +44,10 @@ suppliers:
 
 vision_api:
   provider: "gemini"
-  model: "gemini-2.5-flash"
+  model: "gemini-3.8-flash"
+  relevance_model: "gemini-2.5-flash"
   max_retries: 8
-  temperature: 0.1
+  temperature: 0.1  # Document relevance and legacy models. Flash 3.8 extraction uses its default.
   max_concurrent_requests: 1
   min_request_interval_seconds: 7.0
 

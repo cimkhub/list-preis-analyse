@@ -47,16 +47,17 @@ def main() -> None:
 
     if not config.vision_api.api_key:
         raise RuntimeError("GEMINI_API_KEY fehlt in .env oder in der Umgebung.")
+    model = config.vision_api.relevance_model or config.vision_api.model
     print(
         "Gemini config: "
         f"provider={config.vision_api.provider}, "
-        f"model={config.vision_api.model}, "
+        f"model={model}, "
         "endpoint=Google Gemini Developer API default via google.genai.Client(api_key=...)",
         flush=True,
     )
     configure_gemini(
         config.vision_api.api_key,
-        model_name=config.vision_api.model,
+        model_name=model,
         max_retries=config.vision_api.max_retries,
         temperature=config.vision_api.temperature,
         max_concurrent_requests=config.vision_api.max_concurrent_requests,

@@ -35,7 +35,7 @@ DEFAULT_WORKERS = 25
 DEFAULT_TIMEOUT_SECONDS = 120
 DEFAULT_MAX_RETRIES = 3
 DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com"
-DEFAULT_DEEPSEEK_MODEL = "deepseek-v4-flash"
+DEFAULT_DEEPSEEK_MODEL = "deepseek-flash"
 DEFAULT_MAX_TOKENS = 1024
 REASONER_MAX_TOKENS = 4096
 _THREAD_LOCAL = local()
@@ -216,7 +216,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--deepseek-model",
         default=DEFAULT_DEEPSEEK_MODEL,
-        help="DeepSeek model to use. Default: deepseek-v4-flash",
+        help="DeepSeek model to use. Default: deepseek-flash",
     )
     parser.add_argument(
         "--deepseek-timeout",
@@ -647,6 +647,8 @@ def call_deepseek(
                 "content": prompt,
             },
         ],
+        "thinking": {"type": "enabled"},
+        "reasoning_effort": "high",
         "temperature": 0,
         "max_tokens": max_tokens_for_model(model),
         "stream": False,
@@ -660,6 +662,27 @@ def call_deepseek(
     return response.json()
 
 
+def legacy_relevance_decision(row: dict[str, str]) -> tuple[str, str] | None:
+    """Reproduce the prefilter for historical benchmark comparisons only."""
+    customer_reason = customer_exclusion_reason(row)
+    if customer_reason:
+        return "Nein", customer_reason
+
+    exclusion_reason = explicit_exclusion_reason(row)
+    if exclusion_reason:
+        return "Nein", exclusion_reason
+
+    core_reason = explicit_core_food_reason(row)
+    if core_reason:
+        return "Ja", core_reason
+
+    explicit_reason = explicit_packaged_reason(row)
+    if explicit_reason:
+        return "Ja", explicit_reason
+
+    return None
+
+
 def classify_row(
     index: int,
     row: dict[str, str],
@@ -670,22 +693,6 @@ def classify_row(
     max_retries: int,
 ) -> tuple[int, str, str]:
     row = apply_customer_category_overrides_to_row(row)
-
-    customer_reason = customer_exclusion_reason(row)
-    if customer_reason:
-        return index, "Nein", customer_reason
-
-    exclusion_reason = explicit_exclusion_reason(row)
-    if exclusion_reason:
-        return index, "Nein", exclusion_reason
-
-    core_reason = explicit_core_food_reason(row)
-    if core_reason:
-        return index, "Ja", core_reason
-
-    explicit_reason = explicit_packaged_reason(row)
-    if explicit_reason:
-        return index, "Ja", explicit_reason
 
     prompt = build_prompt(row)
     product_name = row.get("product_name", "").strip() or "<unknown product>"
@@ -818,7 +825,8 @@ def run_relevance_classification(
         raise RuntimeError(f"CSV contains no data rows: {input_path}")
 
     print(f"Loaded {len(rows)} rows from {input_path}")
-    print(f"Using model {deepseek_model} with {workers} concurrent requests")
+    LOGGER.info("Product relevance: %s, thinking high, no rule prefilter, %d rows", deepseek_model, len(rows))
+    print(f"Using {deepseek_model} with thinking high for every row ({workers} concurrent requests)")
 
     results: list[tuple[str, str]] = [("", "")] * len(rows)
     completed = 0

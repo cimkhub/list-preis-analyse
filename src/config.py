@@ -21,7 +21,8 @@ class SupplierConfig(BaseModel):
 
 class VisionApiConfig(BaseModel):
     provider: str = "gemini"
-    model: str = "gemini-2.5-flash"
+    model: str = "gemini-3.8-flash"
+    relevance_model: str | None = None
     max_retries: int = 3
     temperature: float = 0.1
     max_concurrent_requests: int = 10
@@ -79,6 +80,9 @@ def load_config(config_path: str = "config.yaml") -> AppConfig:
         or os.environ.get("GEMINI_API_KEY", "")
     )
     config.vision_api.model = os.environ.get("GEMINI_MODEL", config.vision_api.model)
+    config.vision_api.relevance_model = os.environ.get(
+        "GEMINI_RELEVANCE_MODEL", os.environ.get("GEMINI_MODEL", config.vision_api.relevance_model)
+    )
     if os.environ.get("GEMINI_MAX_RETRIES"):
         config.vision_api.max_retries = int(os.environ["GEMINI_MAX_RETRIES"])
     if os.environ.get("GEMINI_MAX_CONCURRENT_REQUESTS"):
